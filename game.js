@@ -2,7 +2,7 @@
 'use strict';
 // ---------- Configuración de niveles (uno por tema) ----------
 const LEVELS = [
-  { id:'nivel1', nombre:'Nivel 1', audio:'audio/nivel1.mp3', minGap:0.20, minFuerza:1.5, viaje:1.3, vidas:4 },
+  { id:'nivel1', nombre:'Nivel 1', audio:'audio/nivel1.mp3', minGap:0.20, minFuerza:1.6, viaje:1.4, vidas:4 },
   // Agrega más niveles: copia el .mp3 a /audio, genera data con tools/analizar.js y añade aquí la entrada.
 ];
 const W = 540, H = 840;            // resolución lógica
