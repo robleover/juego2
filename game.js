@@ -27,13 +27,60 @@ for (let i=0;i<8;i++){ AV[i]=new Image(); AV[i].src=`img/avion${i}.png`; WI[i]=n
 
 // Fondos del nivel: img/fondo1.jpg ... fondo8.jpg (los que existan). Cambian a lo largo de la canción.
 const BG = [];
-for (let i=1;i<=8;i++){ const im = new Image(); im.src = `img/fondo${i}.jpg`; BG.push(im); }
+for (let i=1;i<=8;i++){ const im = new Image(); im.src = `img/fondo${i}.jpg`; im._n = i-1; BG.push(im); }
 const bgReady = () => BG.filter(im => im.complete && im.naturalWidth);
 function drawBg(im, a, pulse){
   if (a <= 0) return;
-  const z = 1.06 + pulse*.03, sc = Math.max(W/im.naturalWidth, H/im.naturalHeight) * z;
+  const z = 1.04 + pulse*.025, sc = Math.max(W/im.naturalWidth, H/im.naturalHeight) * z;
   const w = im.naturalWidth*sc, h = im.naturalHeight*sc;
-  ctx.globalAlpha = a; ctx.drawImage(im, (W-w)/2, (H-h)/2, w, h); ctx.globalAlpha = 1;
+  ctx.globalAlpha = a; ctx.drawImage(im, (W-w)/2, -(h-H)*.1, w, h); ctx.globalAlpha = 1;   // ancla arriba (ahí están los músicos)
+}
+// Cada fondo trae su "ambiente": color de acento (línea de compás, destellos, anillos), oscurecido y partículas.
+//  tipo: petalo | luciernaga | brasa | hoja | nieve | chispa
+const THEMES = [
+  { nombre:'Atardecer',  acc:[255,179,107], dim:[40,12,36,.34], amb:'petalo',    col:['#ffc2d4','#ffd9e4','#ff9db8'] },
+  { nombre:'Luna llena', acc:[190,212,255], dim:[6,10,34,.36],  amb:'luciernaga',col:['#f6ff9a','#c9ffb0','#ffffff'] },
+  { nombre:'Kabuki',     acc:[255,210,74],  dim:[36,8,10,.38],  amb:'brasa',     col:['#ffd24a','#ff9a3d','#ffe9a6'] },
+  { nombre:'Otoño',      acc:[255,138,61],  dim:[34,12,6,.36],  amb:'hoja',      col:['#ff7a2d','#e8431c','#ffb13d'] },
+  { nombre:'Invierno',   acc:[170,225,255], dim:[8,18,44,.52],  amb:'nieve',     col:['#ffffff','#e6f4ff','#cfe8ff'] },
+  { nombre:'Festival',   acc:[255,95,140],  dim:[8,6,28,.34],   amb:'chispa',    col:['#ff5f8c','#ffd24a','#5fd0ff','#9dff7a'] },
+];
+let theme = THEMES[0];
+const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+const amb = Array.from({length:46}, () => ({ x:Math.random()*W, y:Math.random()*H, z:Math.random()*.8+.4, ph:Math.random()*6.283, c:0 }));
+let fireworks = [], prevPulse = 0;
+function launchFirework(){
+  const x = 70 + Math.random()*(W-140), y = 90 + Math.random()*260, col = theme.col[Math.floor(Math.random()*theme.col.length)];
+  for (let i=0;i<26;i++){ const a = i*6.283/26, v = 90 + Math.random()*40; fireworks.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:1.1,col}); }
+}
+function drawAmbient(dt){
+  const t = performance.now()/1000, kind = theme.amb;
+  for (const p of amb){
+    const sp = (kind==='nieve'?50:kind==='hoja'?70:kind==='petalo'?45:kind==='brasa'?-40:kind==='chispa'?-10:12) * p.z + beatPulse*60*Math.sign(kind==='brasa'?-1:1);
+    p.y += sp*dt; p.x += Math.sin(t*.9 + p.ph) * 22*dt + (kind==='hoja'||kind==='petalo' ? 16*dt : 0);
+    if (p.y > H+10 || p.y < -10 || p.x > W+10){ p.y = sp < 0 ? H+5 : -5; p.x = Math.random()*W; p.c = Math.floor(Math.random()*theme.col.length); }
+    p.c = p.c % theme.col.length;
+    ctx.fillStyle = theme.col[p.c];
+    if (kind==='petalo' || kind==='hoja'){
+      ctx.globalAlpha = .75; ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(t*1.4*p.z + p.ph); ctx.scale(1, .6+.4*Math.sin(t*2+p.ph));
+      ctx.beginPath(); ctx.ellipse(0,0, kind==='hoja'?6:5, kind==='hoja'?4:3, 0, 0, 6.283); ctx.fill(); ctx.restore();
+    } else if (kind==='nieve'){
+      ctx.globalAlpha = .55 + .35*p.z; ctx.beginPath(); ctx.arc(p.x,p.y,1.2+p.z*1.8,0,6.283); ctx.fill();
+    } else if (kind==='luciernaga'){
+      ctx.globalAlpha = .35 + .55*Math.abs(Math.sin(t*1.6+p.ph)); ctx.shadowColor = theme.col[p.c]; ctx.shadowBlur = 10*FX;
+      ctx.beginPath(); ctx.arc(p.x,p.y,2.4*p.z+.6,0,6.283); ctx.fill(); ctx.shadowBlur = 0;
+    } else if (kind==='brasa'){
+      ctx.globalAlpha = .35 + .5*p.z; ctx.fillRect(p.x, p.y, 2.5, 2.5*(1+beatPulse));
+    } else {                                      // chispa (festival)
+      ctx.globalAlpha = .3 + .5*Math.abs(Math.sin(t*3+p.ph)); ctx.fillRect(p.x, p.y, 2, 2);
+    }
+  }
+  ctx.globalAlpha = 1;
+  // fuegos artificiales: uno por cada golpe fuerte de la música (festival), pequeñas ráfagas en kabuki
+  if (beatPulse > .9 && prevPulse <= .9){ if (kind==='chispa') launchFirework(); }
+  prevPulse = beatPulse;
+  for (const f of fireworks){ f.x += f.vx*dt; f.y += f.vy*dt; f.vy += 60*dt; f.vx *= .985; f.vy *= .985; f.life -= dt; ctx.globalAlpha = Math.max(0,f.life); ctx.fillStyle = f.col; ctx.fillRect(f.x,f.y,3,3); }
+  ctx.globalAlpha = 1; fireworks = fireworks.filter(f => f.life > 0);
 }
 
 // ---------- Progreso guardado ----------
@@ -139,7 +186,7 @@ function spawn(n){
 function splitMissile(m){
   m.done = true; flash = .8; beatPulse = 1; sfx(880, .15, 'triangle', .07);
   m.x = m.ex; m.y = m.ey;
-  explode(m.x, m.y, '#ffd24a', 22, 220); rings.push({x:m.x, y:m.y, life:.4});
+  explode(m.x, m.y, '#ffd24a', 22, 220); explode(m.x, m.y, rgba(theme.acc,1), 10, 160); rings.push({x:m.x, y:m.y, life:.4});
   // los hijos llegan a la línea en el SIGUIENTE golpe de la música (o medio segundo después)
   const gap = m.nextT - m.te, tArr = (gap >= .4 && gap <= 1.1) ? m.nextT : m.te + .7;
   const k = m.nkids, tx = m.aimKids ? ship.x : m.ex;
@@ -155,7 +202,7 @@ function splitMissile(m){
 function burstMissile(m){
   m.done = true; flash = 1; beatPulse = 1; sfx(300, .25, 'sawtooth', .08);
   m.x = m.ex; m.y = m.ey;
-  explode(m.x, m.y, '#b46bff', 22, 240); rings.push({x:m.x, y:m.y, life:.45});
+  explode(m.x, m.y, '#b46bff', 22, 240); explode(m.x, m.y, rgba(theme.acc,1), 10, 170); rings.push({x:m.x, y:m.y, life:.45});
   const n = 16, off = Math.random()*6.283, v = 200;
   for (let w=0; w<2; w++){                       // dos anillos concéntricos, el 2º desfasado
     for (let i=0;i<n;i++){
@@ -285,7 +332,7 @@ function drawPlane(x, y, flick){
   ctx.drawImage(img, x - w/2, y - h*.53 + bob, w, h);
   ctx.restore();
 }
-function drawMissile(m){
+function drawMissileVec(m){
   if (m.snake && m.trail.length){          // cuerpo de serpiente
     ctx.save();
     for (let i=m.trail.length-1;i>=1;i--){
@@ -318,35 +365,90 @@ function drawMissile(m){
   ctx.beginPath(); ctx.moveTo(4,4); ctx.lineTo(10,12); ctx.lineTo(4,10); ctx.fill();
   ctx.restore();
 }
+// Sprites brillantes de los proyectiles (img/misil0..7.png): tamaño en pantalla, ancla (fracción de altura donde está el "cuerpo") y color del resplandor
+const MS = [];
+for (let i=0;i<8;i++){ const im = new Image(); im.src = `img/misil${i}.png`; MS[i] = im; }
+const SP = [
+  { h:74, ay:.64, glow:'255,150,60'  },   // 0 cohete hanabi (normal)
+  { h:82, ay:.66, glow:'255,70,160'   },   // 1 tambor taiko (grande)
+  { h:76, ay:.62, glow:'255,210,90'   },   // 2 abanico dorado (divisor)
+  { h:40, ay:.62, glow:'255,170,60'   },   // 3 corchea (fragmento)
+  { h:64, ay:.60, glow:'190,110,255'  },   // 4 farol violeta (explosión en círculo)
+  { h:36, ay:.60, glow:'190,130',     },   // 5 fuego fatuo (orbe radial)
+  { h:58, ay:.55, glow:'60,255,150'   },   // 6 dragón (cabeza de serpiente)
+  { h:24, ay:.50, glow:'60,255,150'   },   // 7 cuenta de jade (cuerpo)
+];
+SP[5].glow = '190,130,255';
+const ok = i => MS[i].complete && MS[i].naturalWidth;
+function glowAt(x, y, r, rgb, a){
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, `rgba(${rgb},${a})`); g.addColorStop(1, `rgba(${rgb},0)`);
+  ctx.fillStyle = g; ctx.fillRect(x-r, y-r, r*2, r*2);
+}
+function sprite(i, x, y, rot, k=1, alpha=1){
+  const im = MS[i], p = SP[i], h = p.h*k, w = h*im.naturalWidth/im.naturalHeight;
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.globalAlpha = alpha;
+  ctx.drawImage(im, -w/2, -h*p.ay, w, h); ctx.restore();
+}
+function drawMissile(m){
+  if (![0,1,2,3,4,5,6,7].every(ok)) return drawMissileVec(m);
+  if (m.vel && m.delay > 0) return;
+  if (m.snake && m.trail.length){                    // cuerpo: cuentas de jade que se encogen y se desvanecen
+    for (let i=m.trail.length-1;i>=1;i--){
+      const p = m.trail[i], f = 1 - i/m.trail.length;
+      if (i%2) continue;
+      sprite(7, p.x, p.y, 0, .5 + f*.6, .35 + f*.65);
+    }
+  }
+  const pulse = 1 + beatPulse*.18 + Math.sin(performance.now()/90 + (m.x||0))*.04;
+  if (m.rad){                                         // orbe radial
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; glowAt(m.x, m.y, 26*pulse, SP[5].glow, .3); ctx.restore();
+    sprite(5, m.x, m.y, 0, pulse); return;
+  }
+  let dx = m.vel ? m.vx : m.ex-m.sx, dy = m.vel ? m.vy : m.ey-m.sy;
+  if (m.snake && m.px !== undefined && (m.x!==m.px || m.y!==m.py)){ dx = m.x-m.px; dy = m.y-m.py; }
+  const rot = Math.atan2(dy, dx) - Math.PI/2;          // los sprites miran hacia abajo = avance
+  const i = m.snake ? 6 : m.kid ? 3 : m.split ? 2 : m.burst ? 4 : m.big ? 1 : 0;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  glowAt(m.x, m.y, SP[i].h*.62*pulse, SP[i].glow, .28 + beatPulse*.3); ctx.restore();
+  sprite(i, m.x, m.y, rot, pulse);
+}
 function render(now, dt){
   const sx = cv.width/W, sy = cv.height/H;
   ctx.setTransform(sx,0,0,sy,0,0);
   const bg = ctx.createLinearGradient(0,0,0,H); bg.addColorStop(0,'#04061a'); bg.addColorStop(1,'#14123a');
   ctx.fillStyle = bg; ctx.fillRect(0,0,W,H);
   const bgs = bgReady();
-  if (bgs.length && state !== 'menu' && lvl){
-    // cambia de fondo en cada sección (cortes alineados a compases de 4 tiempos), con fundido
-    const dur = b_dur(), bar = 4*60/(window.NIVELES[lvl.id].bpm||120), n = bgs.length;
-    const pos = Math.max(0, tClock) / dur * n, i = Math.min(n-1, Math.floor(pos));
-    const edge = Math.round((i+1)*dur/n/bar)*bar, left = edge - tClock;      // segundos para el próximo corte
+  if (bgs.length){
+    let i = 0, left = 99, n = bgs.length;
+    if (state !== 'menu' && lvl){
+      // un fondo por sección de la canción; el corte cae en un compás de 4 tiempos y se funde en 1.5 s
+      const dur = b_dur(), bar = 4*60/(window.NIVELES[lvl.id].bpm||120);
+      i = Math.min(n-1, Math.floor(Math.max(0, tClock) / dur * n));
+      left = Math.round((i+1)*dur/n/bar)*bar - tClock;
+    }
     drawBg(bgs[i], 1, beatPulse);
-    if (i < n-1 && left < 1.5) drawBg(bgs[i+1], 1 - left/1.5, beatPulse);
-    ctx.fillStyle = 'rgba(4,6,26,.42)'; ctx.fillRect(0,0,W,H);
+    let fade = 0;
+    if (i < n-1 && left < 1.5){ fade = 1 - left/1.5; drawBg(bgs[i+1], fade, beatPulse); }
+    theme = THEMES[(fade > .5 ? bgs[i+1] : bgs[i])._n] || THEMES[0];
+    const d = theme.dim; ctx.fillStyle = `rgba(${d[0]},${d[1]},${d[2]},${d[3]})`; ctx.fillRect(0,0,W,H);
+    drawAmbient(dt);
+  } else {
+    ctx.fillStyle = '#cfe4ff';
+    for (const s of stars){
+      s.y += (60*s.z + beatPulse*140) * dt; if (s.y > H){ s.y = 0; s.x = Math.random()*W; }
+      ctx.globalAlpha = .25 + s.z*.25; ctx.fillRect(s.x, s.y, s.z, s.z*2.2);
+    }
+    ctx.globalAlpha = 1;
   }
-  // estrellas (más rápidas con el pulso)
-  ctx.fillStyle = '#cfe4ff';
-  for (const s of stars){
-    s.y += (60*s.z + beatPulse*140) * dt; if (s.y > H){ s.y = 0; s.x = Math.random()*W; }
-    ctx.globalAlpha = .25 + s.z*.25; ctx.fillRect(s.x, s.y, s.z, s.z*2.2);
-  }
-  ctx.globalAlpha = 1;
   if (state === 'menu' || !ship){ return; }
 
   ctx.save();
   if (shake > 0) ctx.translate((Math.random()-.5)*shake, (Math.random()-.5)*shake);
   // línea de compás
   const yl = ship.y;
-  ctx.strokeStyle = `rgba(53,224,255,${.12 + beatPulse*.6})`; ctx.lineWidth = 2 + beatPulse*4;
+  ctx.strokeStyle = rgba(theme.acc, .16 + beatPulse*.7); ctx.lineWidth = 2 + beatPulse*4;
+  if (beatPulse > 0){ const g = ctx.createLinearGradient(0,yl-60,0,yl+20); g.addColorStop(0,rgba(theme.acc,0)); g.addColorStop(1,rgba(theme.acc,beatPulse*.22)); ctx.fillStyle = g; ctx.fillRect(0,yl-60,W,80); }
   ctx.setLineDash([14,10]); ctx.beginPath(); ctx.moveTo(0,yl); ctx.lineTo(W,yl); ctx.stroke(); ctx.setLineDash([]);
   // avisos de misiles que se acercan
   for (const m of missiles){
@@ -358,13 +460,13 @@ function render(now, dt){
     }
   }
   for (const m of missiles) drawMissile(m);
-  for (const r of rings){ ctx.strokeStyle = `rgba(255,255,255,${r.life*2})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(r.x, r.y, (0.5-r.life)*220, 0, 6.283); ctx.stroke(); }
+  for (const r of rings){ ctx.strokeStyle = rgba(theme.acc, Math.min(1,r.life*2.4)); ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(r.x, r.y, (0.5-r.life)*220, 0, 6.283); ctx.stroke(); }
   for (const p of parts){ ctx.globalAlpha = Math.max(0,p.life); ctx.fillStyle = p.col; ctx.fillRect(p.x, p.y, 3, 3); }
   ctx.globalAlpha = 1;
   if (lives > 0) drawPlane(ship.x, ship.y, invul > 0 && invul < 1.25);
   ctx.restore();
 
-  if (flash > 0){ ctx.fillStyle = `rgba(255,255,255,${flash*.16})`; ctx.fillRect(0,0,W,H); }
+  if (flash > 0){ ctx.fillStyle = rgba(theme.acc.map(v => Math.round(v*.6+255*.4)), flash*.2); ctx.fillRect(0,0,W,H); }
   // HUD
   ctx.fillStyle = '#e8f0ff'; ctx.font = '700 22px Segoe UI, sans-serif'; ctx.textAlign = 'left';
   ctx.fillText(Math.round(score).toString().padStart(6,'0'), 20, 38);
@@ -373,7 +475,7 @@ function render(now, dt){
   for (let i=0;i<lvl.vidas;i++){ ctx.fillStyle = i<lives ? '#ff3d9a' : 'rgba(255,255,255,.15)'; ctx.fillText('♥', W-20-i*28, 38); }
   const p = Math.max(0, Math.min(1, tClock / b_dur()));
   ctx.fillStyle = 'rgba(255,255,255,.12)'; ctx.fillRect(20, 52, W-40, 5);
-  ctx.fillStyle = '#35e0ff'; ctx.fillRect(20, 52, (W-40)*p, 5);
+  ctx.fillStyle = rgba(theme.acc, 1); ctx.fillRect(20, 52, (W-40)*p, 5);
   // cuenta regresiva
   if (tClock < 0){
     ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.font = '900 56px Segoe UI, sans-serif';
