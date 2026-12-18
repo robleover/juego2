@@ -112,12 +112,16 @@ function sfx(f, d, type='square', v=.06){
 }
 
 // ---------- Construcción del nivel a partir de los golpes detectados ----------
+const RAMP_FIN = .85, RAMP_VIAJE = .8, RAMP_GAP = .8, RAMP_FUERZA = .4;
 function buildNotes(L){
   const data = window.NIVELES[L.id];
   const out = []; let last = -9;
+  // Rampa de dificultad: arranca lento y suave; llega al 100 % de velocidad al 85 % de la canción.
+  const ramp = t => Math.min(1, t / (data.duracion * RAMP_FIN));
   for (const [t, s, low] of data.onsets){
-    if (s < L.minFuerza || t-last < L.minGap) continue;
-    last = t; out.push({ t, s, low });
+    const r = ramp(t), q = 1 - r;
+    if (s < L.minFuerza + RAMP_FUERZA*q || t-last < L.minGap * (1 + RAMP_GAP*q)) continue;   // al inicio: menos misiles
+    last = t; out.push({ t, s, low, ramp:r, viaje: L.viaje * (1 + RAMP_VIAJE*q) });          // al inicio: caen más lento
   }
   // Trayectoria determinista: carriles que oscilan + ocasionales misiles dirigidos a la nave
   const lanes = 7, mx = 50;
@@ -150,7 +154,7 @@ function start(i){
   music.src = lvl.audio; music.currentTime = 0; music.load();
   // móviles: el audio solo se puede iniciar dentro de un toque; se "desbloquea" aquí y se pausa
   music.play().then(() => { if (!audioOn){ music.pause(); music.currentTime = 0; } }).catch(()=>{});
-  audioOn = false; lead = lvl.viaje + 1; leadStart = performance.now();
+  audioOn = false; lead = lvl.viaje * (1 + RAMP_VIAJE) + 1; leadStart = performance.now();
   tClock = -lead; state = 'play'; show(null);
   music.volume = 1;
 }
@@ -175,7 +179,7 @@ function spawn(n){
   const mid = n.split || n.burst;                 // estos explotan EXACTO en el golpe de la música, en el aire
   const xEnd = (n.aim && !mid) ? ship.x : n.x1;
   missiles.push({
-    ts: n.t - lvl.viaje, te: n.t,
+    ts: n.t - n.viaje, te: n.t, ramp: n.ramp,
     sx: Math.max(24, Math.min(W-24, xEnd - n.drift)), sy: -40,
     ex: xEnd, ey: mid ? H*(.28 + ((n.s*7)%1)*.16) : ship.y,
     big: n.big, split: n.split, burst: n.burst, snake: n.snake, amp: 70 + (n.s%1)*30, cyc: 2, phase: n.phase, trail: [],
@@ -203,7 +207,7 @@ function burstMissile(m){
   m.done = true; flash = 1; beatPulse = 1; sfx(300, .25, 'sawtooth', .08);
   m.x = m.ex; m.y = m.ey;
   explode(m.x, m.y, '#b46bff', 22, 240); explode(m.x, m.y, rgba(theme.acc,1), 10, 170); rings.push({x:m.x, y:m.y, life:.45});
-  const n = 16, off = Math.random()*6.283, v = 200;
+  const n = 16, off = Math.random()*6.283, v = 200 * (.6 + .4*(m.ramp ?? 1));
   for (let w=0; w<2; w++){                       // dos anillos concéntricos, el 2º desfasado
     for (let i=0;i<n;i++){
       const a = off + (i + w*.5)*6.283/n;
@@ -234,7 +238,7 @@ function update(dt, now){
   ship.px = ship.x;
 
   // aparición de misiles al compás
-  while (ni < notes.length && notes[ni].t - lvl.viaje <= t){ spawn(notes[ni]); ni++; }
+  while (ni < notes.length && notes[ni].t - notes[ni].viaje <= t){ spawn(notes[ni]); ni++; }
   // línea de impacto: pulso visual cuando un misil "toca el compás"
   for (const m of missiles.slice()){
     if (m.vel){                                  // proyectil radial de explosión
@@ -479,7 +483,7 @@ function render(now, dt){
   // cuenta regresiva
   if (tClock < 0){
     ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.font = '900 56px Segoe UI, sans-serif';
-    ctx.fillText(tClock > -lvl.viaje ? '¡Listo!' : 'Prepárate', W/2, H/2);
+    ctx.fillText(tClock > -lvl.viaje*1.9 ? '¡Listo!' : 'Prepárate', W/2, H/2);
   }
 }
 
