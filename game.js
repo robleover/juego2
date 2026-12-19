@@ -91,7 +91,7 @@ const pilot = () => PILOTS.find(p => p.id === save.pilot) || PILOTS[0];
 const persist = () => localStorage.setItem('beatace', JSON.stringify(save));
 
 // ---------- Estado ----------
-let flash = 0;
+let flash = 0, lastBeat = -1;
 let state = 'menu';            // menu | play | pause | end
 let lvl = null, notes = [], ni = 0, missiles = [], parts = [], rings = [];
 let ship, lives, hits, score, combo, invul, lead, leadStart, audioOn, tClock, beatPulse = 0, shake = 0;
@@ -118,10 +118,10 @@ function buildNotes(L){
   const out = []; let last = -9;
   // Rampa de dificultad: arranca lento y suave; llega al 100 % de velocidad al 85 % de la canción.
   const ramp = t => Math.min(1, t / (data.duracion * RAMP_FIN));
-  for (const [t, s, low] of data.onsets){
+  for (const [t, s, low, k] of data.onsets){
     const r = ramp(t), q = 1 - r;
     if (s < L.minFuerza + RAMP_FUERZA*q || t-last < L.minGap * (1 + RAMP_GAP*q)) continue;   // al inicio: menos misiles
-    last = t; out.push({ t, s, low, ramp:r, viaje: L.viaje * (1 + RAMP_VIAJE*q) });          // al inicio: caen más lento
+    last = t; out.push({ t, s, low, k, ramp:r, viaje: L.viaje * (1 + RAMP_VIAJE*q) });          // al inicio: caen más lento
   }
   // Trayectoria determinista: carriles que oscilan + ocasionales misiles dirigidos a la nave
   const lanes = 7, mx = 50;
@@ -136,7 +136,7 @@ function buildNotes(L){
     n.big = n.s > 5.5;
     n.split = n.big || i % 7 === 2 || i % 7 === 5;     // se divide en abanico a mitad de camino
     n.burst = !n.split && (i % 7 === 4);               // explota en círculo
-    n.snake = !n.split && !n.burst && (i % 3 === 1);   // serpiente ondulante
+    n.snake = !n.split && !n.burst && (i % 3 === 1) && n.k % 4 === 0;   // serpiente ondulante (solo en tiempo fuerte: cruza el centro en el golpe)
     n.phase = rnd * 6.283;
     n.nextT = out[i+1] ? out[i+1].t : 0;
     n.drift = (rnd-.5) * 260;                          // desvío lateral en el recorrido
@@ -155,10 +155,11 @@ function start(i){
   // móviles: el audio solo se puede iniciar dentro de un toque; se "desbloquea" aquí y se pausa
   music.play().then(() => { if (!audioOn){ music.pause(); music.currentTime = 0; } }).catch(()=>{});
   audioOn = false; lead = lvl.viaje * (1 + RAMP_VIAJE) + 1; leadStart = performance.now();
-  tClock = -lead; state = 'play'; show(null);
+  tClock = -lead; lastBeat = -1; state = 'play'; show(null);
   music.volume = 1;
 }
 let aRef = 0, pRef = 0, aLast = -1;
+if (save.syncV !== 2){ save.sync = 0; save.syncV = 2; persist(); }   // datos de ritmo nuevos: calibración reiniciada
 save.sync = save.sync || 0;                       // calibración de sincronía (segundos)
 function clock(now){
   let raw;
@@ -175,13 +176,14 @@ function clock(now){
 }
 const b_dur = () => window.NIVELES[lvl.id].duracion;
 
+const LINE_Y = H - 130;      // línea de compás fija: todos los misiles apuntan a posiciones fijas (el nivel es siempre igual)
 function spawn(n){
   const mid = n.split || n.burst;                 // estos explotan EXACTO en el golpe de la música, en el aire
-  const xEnd = (n.aim && !mid) ? ship.x : n.x1;
+  const xEnd = n.x1;
   missiles.push({
     ts: n.t - n.viaje, te: n.t, ramp: n.ramp,
     sx: Math.max(24, Math.min(W-24, xEnd - n.drift)), sy: -40,
-    ex: xEnd, ey: mid ? H*(.28 + ((n.s*7)%1)*.16) : ship.y,
+    ex: xEnd, ey: mid ? H*(.28 + ((n.s*7)%1)*.16) : LINE_Y,
     big: n.big, split: n.split, burst: n.burst, snake: n.snake, amp: 70 + (n.s%1)*30, cyc: 2, phase: n.phase, trail: [],
     nkids: n.big ? 5 : 3, spread: n.big ? 90 : 120, aimKids: n.aim, nextT: n.nextT,
     x:0, y:-40, done:false
@@ -193,12 +195,12 @@ function splitMissile(m){
   explode(m.x, m.y, '#ffd24a', 22, 220); explode(m.x, m.y, rgba(theme.acc,1), 10, 160); rings.push({x:m.x, y:m.y, life:.4});
   // los hijos llegan a la línea en el SIGUIENTE golpe de la música (o medio segundo después)
   const gap = m.nextT - m.te, tArr = (gap >= .4 && gap <= 1.1) ? m.nextT : m.te + .7;
-  const k = m.nkids, tx = m.aimKids ? ship.x : m.ex;
+  const k = m.nkids, tx = m.ex;
   for (let i=0;i<k;i++){
     const off = (i-(k-1)/2) * m.spread;
     missiles.push({
       ts: m.te, te: tArr, sx: m.x, sy: m.y,
-      ex: Math.max(24, Math.min(W-24, tx + off)), ey: ship.y,
+      ex: Math.max(24, Math.min(W-24, tx + off)), ey: LINE_Y,
       big:false, kid:true, x:m.x, y:m.y, done:false
     });
   }
@@ -207,7 +209,7 @@ function burstMissile(m){
   m.done = true; flash = 1; beatPulse = 1; sfx(300, .25, 'sawtooth', .08);
   m.x = m.ex; m.y = m.ey;
   explode(m.x, m.y, '#b46bff', 22, 240); explode(m.x, m.y, rgba(theme.acc,1), 10, 170); rings.push({x:m.x, y:m.y, life:.45});
-  const n = 16, off = Math.random()*6.283, v = 200 * (.6 + .4*(m.ramp ?? 1));
+  const n = 16, off = (m.phase||0), v = 200 * (.6 + .4*(m.ramp ?? 1));
   for (let w=0; w<2; w++){                       // dos anillos concéntricos, el 2º desfasado
     for (let i=0;i<n;i++){
       const a = off + (i + w*.5)*6.283/n;
@@ -269,6 +271,10 @@ function update(dt, now){
   }
   missiles = missiles.filter(m => !m.done);
   if (invul > 0) invul -= dt;
+  { // pulso del compás: cada tiempo (negra) late suave y cada 4º (inicio de compás) late fuerte
+    const dd = window.NIVELES[lvl.id], T = 60/dd.bpm, bi = Math.floor((t - (dd.t0||0)) / T);
+    if (t > 0 && bi !== lastBeat){ lastBeat = bi; beatPulse = Math.max(beatPulse, bi % 4 === 0 ? .8 : .45); }
+  }
   beatPulse = Math.max(0, beatPulse - dt*4); flash = Math.max(0, flash - dt*5);
   shake = Math.max(0, shake - dt*30);
   for (const p of parts){ p.x+=p.vx*dt; p.y+=p.vy*dt; p.life-=dt; p.vx*=.97; p.vy*=.97; }
@@ -450,7 +456,7 @@ function render(now, dt){
   ctx.save();
   if (shake > 0) ctx.translate((Math.random()-.5)*shake, (Math.random()-.5)*shake);
   // línea de compás
-  const yl = ship.y;
+  const yl = LINE_Y;
   ctx.strokeStyle = rgba(theme.acc, .16 + beatPulse*.7); ctx.lineWidth = 2 + beatPulse*4;
   if (beatPulse > 0){ const g = ctx.createLinearGradient(0,yl-60,0,yl+20); g.addColorStop(0,rgba(theme.acc,0)); g.addColorStop(1,rgba(theme.acc,beatPulse*.22)); ctx.fillStyle = g; ctx.fillRect(0,yl-60,W,80); }
   ctx.setLineDash([14,10]); ctx.beginPath(); ctx.moveTo(0,yl); ctx.lineTo(W,yl); ctx.stroke(); ctx.setLineDash([]);
