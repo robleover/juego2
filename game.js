@@ -2,7 +2,7 @@
 'use strict';
 // ---------- Configuración de niveles (uno por tema) ----------
 const LEVELS = [
-  { id:'nivel1', nombre:'Nivel 1', audio:'audio/nivel1.mp3', minGap:0.20, minFuerza:1.6, viaje:1.4, vidas:4 },
+  { id:'nivel1', nombre:'Nivel 1', audio:'audio/nivel1.mp3', minGap:0.20, minFuerza:1.8, viaje:1.4, vidas:4 },
   // Agrega más niveles: copia el .mp3 a /audio, genera data con tools/analizar.js y añade aquí la entrada.
 ];
 const W = 540, H = 840;            // resolución lógica
@@ -144,11 +144,38 @@ function buildNotes(L){
   return { notes: out, data };
 }
 
+// ---------- Objetivos al compás: orbes que aparecen en el golpe y hay que atrapar (arriesgándose) ----------
+const ORB_VIDA = 2.6, ORB_PTS = 300, ORB_CADA = 8;     // cada 8 tiempos (2 compases), viven 2.6 s
+let orbs = [], orbList = [], oi = 0, orbGot = 0, orbStreak = 0, floaters = [];
+function buildOrbs(L, notes, data){
+  const T = 60/data.bpm, out = [];
+  for (let j = 1; ; j++){
+    const t = (data.t0||0) + j*ORB_CADA*T;
+    if (t > data.duracion - ORB_VIDA - .5) break;
+    if (t < 6) continue;                                           // un respiro al inicio
+    const n = notes.find(q => q.t >= t + .6);                      // se colocan donde van a caer los misiles próximos
+    const r = Math.sin(j*78.233)*43758.5453, rnd = r - Math.floor(r);
+    const x = Math.max(44, Math.min(W-44, (n ? n.x1 : W/2) + (rnd-.5)*90));
+    const y = LINE_Y - 60 - ((j*37) % 5) * 38;                     // entre la línea y bien arriba: hay que subir por ellos
+    out.push({ t, x, y, life:ORB_VIDA });
+  }
+  return out;
+}
+function floatText(x, y, txt, col){ floaters.push({ x, y, txt, col, life:1 }); }
+function grabOrb(o){
+  o.done = true; orbGot++; orbStreak++;
+  const mult = Math.min(5, orbStreak), pts = ORB_PTS * mult; score += pts;
+  explode(o.x, o.y, '#ffe27a', 26, 280); rings.push({x:o.x, y:o.y, life:.4}); beatPulse = Math.max(beatPulse, .6);
+  sfx(660 + mult*110, .18, 'triangle', .1); setTimeout(() => sfx(990 + mult*110, .2, 'triangle', .08), 70);
+  floatText(o.x, o.y - 20, '+' + pts + (mult > 1 ? ' x' + mult : ''), '#ffe27a');
+}
+
 // ---------- Juego ----------
 function start(i){
   lvl = LEVELS[i];
   const b = buildNotes(lvl); notes = b.notes; ni = 0;
-  missiles = []; parts = []; rings = [];
+  missiles = []; parts = []; rings = []; orbs = []; floaters = []; oi = 0; orbGot = 0; orbStreak = 0;
+  orbList = buildOrbs(lvl, notes, b.data);
   ship = { x:W/2, y:H-130, vx:0 }; target = null;
   lives = lvl.vidas; hits = 0; score = 0; combo = 0; invul = 0; shake = 0;
   music.src = lvl.audio; music.currentTime = 0; music.load();
@@ -241,6 +268,16 @@ function update(dt, now){
 
   // aparición de misiles al compás
   while (ni < notes.length && notes[ni].t - notes[ni].viaje <= t){ spawn(notes[ni]); ni++; }
+  // objetivos: aparecen EXACTO en el golpe del compás
+  while (oi < orbList.length && orbList[oi].t <= t){ const o = {...orbList[oi]}; orbs.push(o); oi++; beatPulse = Math.max(beatPulse,.7); sfx(1320, .12, 'sine', .06); }
+  for (const o of orbs){
+    o.life -= dt;
+    const dx = o.x-ship.x, dy = o.y-ship.y;
+    if (dx*dx + dy*dy < 34*34) grabOrb(o);
+    else if (o.life <= 0){ o.done = true; orbStreak = 0; floatText(o.x, o.y, 'perdido', 'rgba(255,255,255,.6)'); }
+  }
+  orbs = orbs.filter(o => !o.done);
+  for (const f of floaters){ f.life -= dt*1.2; f.y -= 40*dt; } floaters = floaters.filter(f => f.life > 0);
   // línea de impacto: pulso visual cuando un misil "toca el compás"
   for (const m of missiles.slice()){
     if (m.vel){                                  // proyectil radial de explosión
@@ -287,7 +324,7 @@ function update(dt, now){
   if (t > b_dur() - .3 || (audioOn && music.ended)) finish(true);
 }
 function hit(m){
-  m.done = true; lives--; hits++; combo = 0; invul = 1.6; shake = 12;
+  m.done = true; lives--; hits++; combo = 0; orbStreak = 0; invul = 1.6; shake = 12;
   explode(ship.x, ship.y, '#ff7a3d', 40, 380); explode(m.x, m.y, '#fff', 14, 200);
   rings.push({x:ship.x, y:ship.y, life:.5});
   sfx(160, .35, 'sawtooth', .12);
@@ -305,7 +342,7 @@ function finish(win){
   }
   $('endTitle').textContent = win ? '¡Nivel completado!' : 'Nave destruida';
   $('endStars').textContent = win ? '★'.repeat(stars)+'☆'.repeat(3-stars) : '';
-  $('endInfo').textContent = `Puntos ${Math.round(score)} · Impactos ${hits} · ${pct}% esquivado`;
+  $('endInfo').textContent = `Puntos ${Math.round(score)} · Orbes ${orbGot}/${orbList.length} · Impactos ${hits} · ${pct}% esquivado`;
   $('endImg').src = win ? 'img/avion7.png' : 'img/avion6.png';
   show('end');
 }
@@ -469,9 +506,21 @@ function render(now, dt){
       ctx.beginPath(); ctx.arc(m.ex, m.ey, 8 + (1-u)*26, 0, 6.283); ctx.stroke();
     }
   }
+  for (const o of orbs){                                           // objetivos
+    const k = Math.max(0, o.life/ORB_VIDA), born = Math.min(1, (ORB_VIDA-o.life)/.2), pu = 1 + beatPulse*.25, rr = 20*pu*born;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; glowAt(o.x, o.y, 54*pu, '255,210,80', .35 + beatPulse*.3); ctx.restore();
+    ctx.save(); ctx.translate(o.x, o.y); ctx.rotate(performance.now()/600);
+    ctx.shadowColor = '#ffd24a'; ctx.shadowBlur = 16*FX; ctx.fillStyle = '#ffe27a'; ctx.beginPath();
+    for (let i=0;i<10;i++){ const a = i*Math.PI/5, r = i%2 ? rr*.5 : rr*1.15; ctx.lineTo(Math.cos(a)*r, Math.sin(a)*r); }
+    ctx.closePath(); ctx.fill(); ctx.fillStyle = '#fff6cf'; ctx.beginPath(); ctx.arc(0,0,rr*.35,0,6.283); ctx.fill(); ctx.restore();
+    ctx.strokeStyle = k < .3 ? '#ff5a5a' : '#ffe27a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(o.x, o.y, 34, -Math.PI/2, -Math.PI/2 + 6.283*k); ctx.stroke();   // tiempo restante
+  }
   for (const m of missiles) drawMissile(m);
   for (const r of rings){ ctx.strokeStyle = rgba(theme.acc, Math.min(1,r.life*2.4)); ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(r.x, r.y, (0.5-r.life)*220, 0, 6.283); ctx.stroke(); }
   for (const p of parts){ ctx.globalAlpha = Math.max(0,p.life); ctx.fillStyle = p.col; ctx.fillRect(p.x, p.y, 3, 3); }
+  ctx.globalAlpha = 1;
+  ctx.textAlign = 'center'; ctx.font = '800 22px Segoe UI, sans-serif';
+  for (const f of floaters){ ctx.globalAlpha = Math.min(1, f.life*1.5); ctx.fillStyle = f.col; ctx.fillText(f.txt, f.x, f.y); }
   ctx.globalAlpha = 1;
   if (lives > 0) drawPlane(ship.x, ship.y, invul > 0 && invul < 1.25);
   ctx.restore();
@@ -480,7 +529,7 @@ function render(now, dt){
   // HUD
   ctx.fillStyle = '#e8f0ff'; ctx.font = '700 22px Segoe UI, sans-serif'; ctx.textAlign = 'left';
   ctx.fillText(Math.round(score).toString().padStart(6,'0'), 20, 38);
-  ctx.font = '600 12px Segoe UI, sans-serif'; ctx.fillStyle = 'rgba(232,240,255,.6)'; ctx.fillText(pilot().nombre.toUpperCase(), 20, 70);
+  ctx.font = '600 12px Segoe UI, sans-serif'; ctx.fillStyle = 'rgba(232,240,255,.6)'; ctx.fillText(pilot().nombre.toUpperCase() + (orbStreak > 1 ? '   ★ x' + Math.min(5, orbStreak) : ''), 20, 70);
   ctx.font = '700 22px Segoe UI, sans-serif'; ctx.textAlign = 'right';
   for (let i=0;i<lvl.vidas;i++){ ctx.fillStyle = i<lives ? '#ff3d9a' : 'rgba(255,255,255,.15)'; ctx.fillText('♥', W-20-i*28, 38); }
   const p = Math.max(0, Math.min(1, tClock / b_dur()));
